@@ -189,14 +189,14 @@ class FraudScorer:
             indicators.append(FraudIndicator(
                 indicator_name="VERY_HIGH_AMOUNT",
                 indicator_score=0.6,
-                details=f"Transaction amount ${transaction.amount:,.2f} exceeds \$50,000"
+                details=f"Transaction amount ${transaction.amount:,.2f} exceeds $50,000"
             ))
         elif transaction.amount > 10000:
             score += 0.2
             indicators.append(FraudIndicator(
                 indicator_name="HIGH_AMOUNT",
                 indicator_score=0.3,
-                details=f"Transaction amount ${transaction.amount:,.2f} exceeds \$10,000"
+                details=f"Transaction amount ${transaction.amount:,.2f} exceeds $10,000"
             ))
 
         # Structuring detection (just below common reporting thresholds)
@@ -207,7 +207,7 @@ class FraudScorer:
                 indicator_score=0.5,
                 details=(
                     f"Amount ${transaction.amount:,.2f} is just below "
-                    f"the \$10,000 reporting threshold"
+                    f"the $10,000 reporting threshold"
                 )
             ))
 

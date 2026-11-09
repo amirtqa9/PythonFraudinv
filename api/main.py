@@ -23,7 +23,7 @@ async def lifespan(app: FastAPI):
     global graph_engine,fraud_scorer
     logger.info("initializing Fraud engine ...")
     graph_engine= FraudGraphEngine()
-    fraud_scorer = FraudScorer()
+    fraud_scorer = FraudScorer(graph_engine)
     logger.info("Fraud engine initialized")
     yield
     logger.info("Fraud engine shutdown")

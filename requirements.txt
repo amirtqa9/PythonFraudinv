@@ -1,0 +1,6 @@
+fastapi>=0.115,<1
+networkx>=3,<4
+numpy>=2,<3
+pydantic>=2,<3
+requests>=2,<3
+uvicorn>=0.30,<1
