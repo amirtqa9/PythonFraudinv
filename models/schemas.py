@@ -1,10 +1,9 @@
-"""
-Pydantic schemas for request/response models.
-"""
-from pydantic import BaseModel, Field
-from typing import Optional, List
-from datetime import datetime
+"""Request and response models."""
+from datetime import datetime, timezone
 from enum import Enum
+from typing import Dict, List, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class TransactionType(str, Enum):
@@ -15,6 +14,9 @@ class TransactionType(str, Enum):
 
 
 class Transaction(BaseModel):
+    # Unknown fields (e.g. a misspelt "recipient_id") are rejected, not ignored.
+    model_config = ConfigDict(extra="forbid")
+
     transaction_id: str
     sender_id: str
     receiver_id: str
@@ -27,6 +29,15 @@ class Transaction(BaseModel):
     sender_device_id: Optional[str] = None
     receiver_device_id: Optional[str] = None
     description: Optional[str] = None
+
+    @field_validator("timestamp")
+    @classmethod
+    def _to_utc(cls, value: datetime) -> datetime:
+        # Naive timestamps are taken as UTC, so naive and aware inputs can be
+        # compared (mixing them used to raise TypeError inside the scorer).
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
 
 class FraudIndicator(BaseModel):
@@ -54,6 +65,7 @@ class FraudScoreResponse(BaseModel):
     sender_risk_score: float
     receiver_risk_score: float
     recommendation: str
+    component_scores: Dict[str, float] = {}
 
 
 class GraphStatsResponse(BaseModel):
