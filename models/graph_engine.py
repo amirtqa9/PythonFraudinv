@@ -1,32 +1,54 @@
+"""Transaction graph and fraud-circle detection.
+
+Detection is driven by the data, never by the wall clock: every transaction
+updates the circles it can affect before it is scored, so the same input
+always gives the same circles and scores.
 """
-Graph-based fraud detection engine.
-Uses NetworkX to build and analyze transaction graphs for fraud circle detection.
-"""
-import networkx as nx
-import numpy as np
-from collections import defaultdict
-from datetime import datetime, timedelta
-from typing import Dict, List, Tuple, Set, Optional
 import hashlib
 import logging
+from collections import defaultdict
+from datetime import timedelta
+from typing import Dict, List, Optional, Set, Tuple
 
-logging.basicConfig(level=logging.INFO)
+import networkx as nx
+import numpy as np
+
 logger = logging.getLogger(__name__)
 
 
-class FraudGraphEngine:
+def _canonical_cycle(nodes: List[str]) -> Tuple[str, ...]:
+    """Rotate a cycle so it starts at its smallest node.
+
+    A->B->C and B->C->A are the same cycle; rotating both to start at "A"
+    gives one key for it. The direction is kept, so A->C->B stays different.
     """
-    Core graph engine that maintains a transaction graph and detects
-    fraud circles using cycle detection, community analysis, and
-    anomaly scoring.
+    start = nodes.index(min(nodes))
+    return tuple(nodes[start:] + nodes[:start])
+
+
+class FraudGraphEngine:
+    """Keeps the transaction graph and the fraud circles found in it.
+
+    Three kinds of candidate circle are tracked:
+      * simple cycles of 3..max_cycle_length accounts (A->B->C->A),
+      * small strongly connected components (every member can reach every other),
+      * round trips between two accounts (A->B and B->A).
+    A candidate counts as a fraud circle when its risk score is above
+    ``circle_risk_threshold``.
     """
 
-    def __init__(self):
-        # Directed multigraph: allows multiple edges (transactions) between nodes
+    def __init__(
+        self,
+        max_cycle_length: int = 8,
+        max_cycles_per_edge: int = 50,
+        max_scc_size: int = 12,
+        circle_risk_threshold: float = 0.3,
+    ):
+        # Every transaction is an edge, so A can pay B many times.
         self.graph = nx.MultiDiGraph()
-        # Store all transactions
+        # One edge per (sender, receiver) pair; cycle search runs on this.
+        self._pairs = nx.DiGraph()
         self.transactions: Dict[str, dict] = {}
-        # Account-level statistics
         self.account_stats: Dict[str, dict] = defaultdict(lambda: {
             "total_sent": 0.0,
             "total_received": 0.0,
@@ -38,432 +60,402 @@ class FraudGraphEngine:
             "devices": set(),
             "amounts": [],
         })
-        # Detected fraud circles cache
-        self.fraud_circles: List[dict] = []
-        self.circle_members: Set[str] = set()
-        # Refresh interval for circle detection
-        self._last_circle_detection = None
-        self._circle_detection_interval = timedelta(seconds=30)
-        # Thresholds
+
+        self.max_cycle_length = max_cycle_length
+        self.max_cycles_per_edge = max_cycles_per_edge
+        self.max_scc_size = max_scc_size
+        self.circle_risk_threshold = circle_risk_threshold
+
+        # Candidate circles, keyed by ("cycle"|"scc"|"roundtrip", members).
+        self._candidates: Dict[Tuple[str, Tuple[str, ...]], dict] = {}
+        # account -> keys of the candidates it belongs to, so a transaction
+        # only re-scores the circles it touches.
+        self._candidates_by_account: Dict[str, Set[tuple]] = defaultdict(set)
+        self._scc_keys: Set[tuple] = set()
+        # Per-account circle lists, valid until the next transaction.
+        self._account_cache: Dict[str, List[dict]] = {}
+
         self.RAPID_TRANSACTION_WINDOW = timedelta(minutes=10)
         self.RAPID_TRANSACTION_THRESHOLD = 5
         self.HIGH_AMOUNT_THRESHOLD = 10000
         self.ROUND_TRIP_TIME_WINDOW = timedelta(hours=24)
 
+    # ------------------------------------------------------------------ ingest
+
     def add_transaction(self, transaction: dict) -> None:
-        """Add a transaction to the graph."""
+        """Add a transaction and update every circle it can change."""
         sender = transaction["sender_id"]
         receiver = transaction["receiver_id"]
         tx_id = transaction["transaction_id"]
         amount = transaction["amount"]
         timestamp = transaction["timestamp"]
 
-        # Store transaction
+        if tx_id in self.transactions:
+            raise ValueError(f"duplicate transaction_id {tx_id!r}")
         self.transactions[tx_id] = transaction
+        self._account_cache.clear()
+        for node in (sender, receiver):
+            if not self.graph.has_node(node):
+                self.graph.add_node(node, account_type="user", first_seen=timestamp)
+                self._pairs.add_node(node)
 
-        # Add nodes if they don't exist
-        if not self.graph.has_node(sender):
-            self.graph.add_node(sender, account_type="user", first_seen=timestamp)
-        if not self.graph.has_node(receiver):
-            self.graph.add_node(receiver, account_type="user", first_seen=timestamp)
-
-        # Add edge (transaction)
+        new_pair = not self._pairs.has_edge(sender, receiver)
         self.graph.add_edge(
-            sender, receiver,
-            key=tx_id,
-            amount=amount,
-            timestamp=timestamp,
-            tx_type=transaction.get("transaction_type", "transfer"),
-            tx_id=tx_id
+            sender, receiver, key=tx_id, amount=amount, timestamp=timestamp,
+            tx_type=transaction.get("transaction_type", "transfer"), tx_id=tx_id,
         )
-
-        # Update account statistics
         self._update_account_stats(sender, receiver, transaction)
 
-        # Trigger circle detection periodically
-        self._maybe_detect_circles()
+        if new_pair and sender != receiver:
+            self._pairs.add_edge(sender, receiver)
+            # Only a new sender->receiver pair can create a new cycle, round
+            # trip or component. Extra money on an existing pair cannot.
+            self._discover_candidates(sender, receiver)
 
-        logger.info(f"Transaction {tx_id}: {sender} -> {receiver} | ${amount:.2f}")
+        # The two accounts' stats changed, so re-score their circles.
+        self._rescore_candidates_of(sender, receiver)
+        logger.debug("Transaction %s: %s -> %s | $%.2f", tx_id, sender, receiver, amount)
 
     def _update_account_stats(self, sender: str, receiver: str, tx: dict) -> None:
-        """Update account-level statistics."""
         amount = tx["amount"]
         timestamp = tx["timestamp"]
+        for account, counterparty, side in ((sender, receiver, "sender"),
+                                             (receiver, sender, "receiver")):
+            stats = self.account_stats[account]
+            if side == "sender":
+                stats["total_sent"] += amount
+                stats["send_count"] += 1
+            else:
+                stats["total_received"] += amount
+                stats["receive_count"] += 1
+            stats["unique_counterparties"].add(counterparty)
+            stats["timestamps"].append(timestamp)
+            stats["amounts"].append(amount)
+            if tx.get(f"{side}_ip"):
+                stats["ips"].add(tx[f"{side}_ip"])
+            if tx.get(f"{side}_device_id"):
+                stats["devices"].add(tx[f"{side}_device_id"])
 
-        # Sender stats
-        s_stats = self.account_stats[sender]
-        s_stats["total_sent"] += amount
-        s_stats["send_count"] += 1
-        s_stats["unique_counterparties"].add(receiver)
-        s_stats["timestamps"].append(timestamp)
-        s_stats["amounts"].append(amount)
-        if tx.get("sender_ip"):
-            s_stats["ips"].add(tx["sender_ip"])
-        if tx.get("sender_device_id"):
-            s_stats["devices"].add(tx["sender_device_id"])
+    # --------------------------------------------------------- cycle detection
 
-        # Receiver stats
-        r_stats = self.account_stats[receiver]
-        r_stats["total_received"] += amount
-        r_stats["receive_count"] += 1
-        r_stats["unique_counterparties"].add(sender)
-        r_stats["timestamps"].append(timestamp)
-        r_stats["amounts"].append(amount)
-        if tx.get("receiver_ip"):
-            r_stats["ips"].add(tx["receiver_ip"])
-        if tx.get("receiver_device_id"):
-            r_stats["devices"].add(tx["receiver_device_id"])
+    def _discover_candidates(self, u: str, v: str) -> None:
+        """Find the candidates created by the new pair edge u -> v."""
+        # Round trip: the money already flowed v -> u, and now flows back u -> v.
+        if self._pairs.has_edge(v, u):
+            self._add_candidate("roundtrip", tuple(sorted((u, v))))
 
-    def _maybe_detect_circles(self) -> None:
-        """Run circle detection if enough time has passed."""
-        now = datetime.now()
-        if (self._last_circle_detection is None or
-                now - self._last_circle_detection > self._circle_detection_interval):
-            self.detect_fraud_circles()
-            self._last_circle_detection = now
+        # Cycles: every new cycle must use the new edge u -> v.
+        for cycle in self._cycles_through_edge(u, v):
+            self._add_candidate("cycle", _canonical_cycle(cycle))
 
-    def detect_fraud_circles(self) -> List[dict]:
+        # Components can only merge when an edge is added, so recompute them
+        # now. This is linear in the graph size.
+        self._refresh_sccs()
+
+    def _cycles_through_edge(self, u: str, v: str) -> List[List[str]]:
+        """Return simple cycles of 3..max_cycle_length nodes that use edge u -> v.
+
+        Key idea: the edge u -> v closes a cycle exactly when v can already
+        reach u. So each cycle is u, then v, then a path from v back to u.
+        We find those paths with a depth-first search from v.
         """
-        Detect fraud circles using multiple graph algorithms:
-        1. Simple cycle detection (direct circular transactions)
-        2. Strongly connected components
-        3. Community detection for suspicious clusters
-        """
-        circles = []
+        max_len = self.max_cycle_length
+        # Step 1: breadth-first search backwards from u, giving how many hops
+        # each node needs to reach u. Stop at max_len - 1 hops, since a longer
+        # return path makes the cycle too long.
+        hops_to_u = nx.single_source_shortest_path_length(
+            self._pairs.reverse(copy=False), u, cutoff=max_len - 1
+        )
+        if v not in hops_to_u:
+            return []  # v cannot reach u, so this edge closes no cycle
 
-        # Method 1: Find simple cycles (limited length to avoid combinatorial explosion)
-        cycles_found = self._find_simple_cycles(max_length=8)
-        for cycle_nodes in cycles_found:
-            circle = self._analyze_circle(cycle_nodes, "simple_cycle")
-            if circle and circle["risk_score"] > 0.3:
-                circles.append(circle)
+        cycles: List[List[str]] = []
+        path = [v]          # the path walked so far, starting at v
+        on_path = {v}       # the same nodes as a set, for O(1) checks
 
-        # Method 2: Strongly connected components
-        scc_circles = self._find_scc_circles()
-        for circle in scc_circles:
-            if circle["risk_score"] > 0.3:
-                circles.append(circle)
+        def walk(node: str) -> None:
+            # Step 2: extend the path one hop at a time. Neighbours are
+            # visited in sorted order so the result never depends on dict or
+            # set ordering (or on PYTHONHASHSEED).
+            for nxt in sorted(self._pairs.successors(node)):
+                if len(cycles) >= self.max_cycles_per_edge:
+                    return  # safety cap per new edge (bounded, deterministic)
+                if nxt == u:
+                    # Back at u: u -> v -> ... -> node -> u is a cycle.
+                    # A path of one node (v -> u directly) is just a round
+                    # trip, which is handled separately, so it needs 2+ nodes.
+                    if len(path) >= 2:
+                        cycles.append([u] + path)
+                    continue
+                if nxt in on_path:
+                    continue  # simple cycles never repeat a node
+                # Prune: the cycle would be u + path + nxt + the hops from
+                # nxt back to u. If that is longer than max_len, or nxt cannot
+                # reach u at all, nothing down this branch can work.
+                if nxt not in hops_to_u or 1 + len(path) + hops_to_u[nxt] > max_len:
+                    continue
+                path.append(nxt)
+                on_path.add(nxt)
+                walk(nxt)
+                path.pop()  # backtrack and try the next neighbour
+                on_path.remove(nxt)
 
-        # Method 3: Detect round-trip transactions (A->B->A)
-        roundtrip_circles = self._find_roundtrip_patterns()
-        for circle in roundtrip_circles:
-            circles.append(circle)
-
-        # Deduplicate circles
-        circles = self._deduplicate_circles(circles)
-
-        # Update cached circles and members
-        self.fraud_circles = sorted(circles, key=lambda c: c["risk_score"], reverse=True)
-        self.circle_members = set()
-        for circle in self.fraud_circles:
-            self.circle_members.update(circle["members"])
-
-        logger.info(f"Detected {len(self.fraud_circles)} fraud circles "
-                     f"involving {len(self.circle_members)} accounts")
-
-        return self.fraud_circles
-
-    def _find_simple_cycles(self, max_length: int = 8) -> List[List[str]]:
-        """Find simple cycles in the transaction graph."""
-        cycles = []
-        try:
-            for cycle in nx.simple_cycles(self.graph):
-                if 3 <= len(cycle) <= max_length:
-                    cycles.append(cycle)
-                if len(cycles) > 1000:  # Safety limit
-                    break
-        except Exception as e:
-            logger.warning(f"Cycle detection error: {e}")
+        walk(v)
         return cycles
 
-    def _find_scc_circles(self) -> List[dict]:
-        """Find strongly connected components that indicate fraud rings."""
-        circles = []
-        sccs = list(nx.strongly_connected_components(self.graph))
+    def _refresh_sccs(self) -> None:
+        """Track small strongly connected components as candidate circles.
 
-        for scc in sccs:
-            if len(scc) >= 3:  # At least 3 members to form a circle
-                members = list(scc)
-                circle = self._analyze_circle(members, "strongly_connected")
-                if circle:
-                    circles.append(circle)
-        return circles
+        A component of 3..max_scc_size accounts where everyone can reach
+        everyone looks like a closed ring. Bigger components are usually just
+        the normal economy (shops, payroll, friends), so they are skipped.
+        """
+        current = set()
+        for component in nx.strongly_connected_components(self._pairs):
+            if 3 <= len(component) <= self.max_scc_size:
+                key = ("scc", tuple(sorted(component)))
+                current.add(key)
+                if key not in self._candidates:
+                    self._add_candidate(*key)
+        # A component that merged into a bigger one is gone, so drop it.
+        for key in self._scc_keys - current:
+            self._remove_candidate(key)
+        self._scc_keys = current
 
-    def _find_roundtrip_patterns(self) -> List[dict]:
-        """Find A->B->...->A round-trip money patterns."""
-        circles = []
-        checked_pairs = set()
+    def _add_candidate(self, kind: str, members: Tuple[str, ...]) -> None:
+        key = (kind, members)
+        if key in self._candidates:
+            return
+        self._candidates[key] = {}
+        for account in members:
+            self._candidates_by_account[account].add(key)
+        self._candidates[key] = self._analyze_candidate(key)
 
-        for node in self.graph.nodes():
-            successors = set(self.graph.successors(node))
-            predecessors = set(self.graph.predecessors(node))
+    def _remove_candidate(self, key: tuple) -> None:
+        self._candidates.pop(key, None)
+        for account in key[1]:
+            self._candidates_by_account[account].discard(key)
 
-            # Nodes that both send to and receive from this node
-            roundtrip_partners = successors & predecessors
+    def _rescore_candidates_of(self, *accounts: str) -> None:
+        keys = set()
+        for account in accounts:
+            keys |= self._candidates_by_account.get(account, set())
+        for key in keys:
+            self._candidates[key] = self._analyze_candidate(key)
 
-            for partner in roundtrip_partners:
-                pair = tuple(sorted([node, partner]))
-                if pair in checked_pairs:
-                    continue
-                checked_pairs.add(pair)
+    def _analyze_candidate(self, key: tuple) -> Optional[dict]:
+        kind, members = key
+        if kind == "roundtrip":
+            return self._analyze_roundtrip(*members)
+        method = "simple_cycle" if kind == "cycle" else "strongly_connected"
+        return self._analyze_circle(list(members), method)
 
-                # Analyze the round-trip
-                outgoing_edges = self.graph.get_edge_data(node, partner)
-                incoming_edges = self.graph.get_edge_data(partner, node)
+    # ---------------------------------------------------------------- scoring
 
-                if outgoing_edges and incoming_edges:
-                    total_out = sum(e["amount"] for e in outgoing_edges.values())
-                    total_in = sum(e["amount"] for e in incoming_edges.values())
-                    tx_count = len(outgoing_edges) + len(incoming_edges)
+    def _analyze_roundtrip(self, a: str, b: str) -> Optional[dict]:
+        """Score money going A -> B and coming back B -> A."""
+        out_edges = self.graph.get_edge_data(a, b) or {}
+        in_edges = self.graph.get_edge_data(b, a) or {}
+        if not out_edges or not in_edges:
+            return None
+        total_out = sum(e["amount"] for e in out_edges.values())
+        total_in = sum(e["amount"] for e in in_edges.values())
+        tx_count = len(out_edges) + len(in_edges)
+        # Similar amounts both ways (close to 1.0) look more suspicious.
+        similarity = min(total_out, total_in) / max(total_out, total_in)
 
-                    # Calculate similarity ratio (closer to 1.0 = more suspicious)
-                    if max(total_out, total_in) > 0:
-                        similarity = min(total_out, total_in) / max(total_out, total_in)
-                    else:
-                        similarity = 0
+        risk_score = 0.0
+        if similarity > 0.8:
+            risk_score += 0.4
+        if similarity > 0.95:
+            risk_score += 0.2
+        if tx_count > 4:
+            risk_score += 0.2
+        if total_out > self.HIGH_AMOUNT_THRESHOLD:
+            risk_score += 0.2
 
-                    risk_score = 0.0
-                    if similarity > 0.8:
-                        risk_score += 0.4
-                    if similarity > 0.95:
-                        risk_score += 0.2
-                    if tx_count > 4:
-                        risk_score += 0.2
-                    if total_out > self.HIGH_AMOUNT_THRESHOLD:
-                        risk_score += 0.2
-
-                    if risk_score > 0.3:
-                        circle_id = hashlib.md5(
-                            f"roundtrip_{pair}".encode()
-                        ).hexdigest()[:12]
-                        circles.append({
-                            "circle_id": f"RT_{circle_id}",
-                            "members": [node, partner],
-                            "circle_size": 2,
-                            "total_amount": total_out + total_in,
-                            "transaction_count": tx_count,
-                            "risk_score": min(risk_score, 1.0),
-                            "detection_method": "roundtrip",
-                            "similarity_ratio": similarity,
-                        })
-
-        return circles
+        circle_id = hashlib.md5(f"roundtrip_{(a, b)}".encode()).hexdigest()[:12]
+        return {
+            "circle_id": f"RT_{circle_id}",
+            "members": [a, b],
+            "circle_size": 2,
+            "total_amount": round(total_out + total_in, 2),
+            "transaction_count": tx_count,
+            "risk_score": round(min(risk_score, 1.0), 4),
+            "detection_method": "roundtrip",
+            "similarity_ratio": similarity,
+        }
 
     def _analyze_circle(self, members: List[str], detection_method: str) -> Optional[dict]:
-        """Analyze a set of members forming a potential fraud circle."""
+        """Score a group of accounts that move money among themselves."""
         if len(members) < 2:
             return None
 
-        total_amount = 0.0
-        tx_count = 0
-        internal_tx_count = 0
         amounts = []
-        member_set = set(members)
-
-        # Analyze transactions within the circle
         for u in members:
             for v in members:
                 if u != v and self.graph.has_edge(u, v):
-                    edge_data = self.graph.get_edge_data(u, v)
-                    for key, data in edge_data.items():
-                        total_amount += data["amount"]
-                        tx_count += 1
-                        internal_tx_count += 1
-                        amounts.append(data["amount"])
-
-        if tx_count == 0:
+                    amounts.extend(d["amount"] for d in self.graph.get_edge_data(u, v).values())
+        if not amounts:
             return None
-
-        # Calculate risk score based on multiple factors
+        total_amount = sum(amounts)
         risk_score = 0.0
 
-        # Factor 1: Circle completeness (how connected are members)
+        # How many of the possible member->member transfers happened.
         possible_edges = len(members) * (len(members) - 1)
-        if possible_edges > 0:
-            completeness = internal_tx_count / possible_edges
-            risk_score += completeness * 0.3
+        risk_score += min(len(amounts) / possible_edges, 1.0) * 0.3
 
-        # Factor 2: Amount similarity within circle (structuring indicator)
+        # Very similar amounts (low coefficient of variation) suggest layering.
         if len(amounts) > 1:
-            amount_std = np.std(amounts)
-            amount_mean = np.mean(amounts)
-            if amount_mean > 0:
-                cv = amount_std / amount_mean  # Coefficient of variation
-                if cv < 0.2:  # Very similar amounts = suspicious
-                    risk_score += 0.3
-                elif cv < 0.5:
-                    risk_score += 0.15
+            mean = total_amount / len(amounts)
+            std = (sum((a - mean) ** 2 for a in amounts) / len(amounts)) ** 0.5
+            cv = std / mean
+            if cv < 0.2:
+                risk_score += 0.3
+            elif cv < 0.5:
+                risk_score += 0.15
 
-        # Factor 3: High total volume
         if total_amount > self.HIGH_AMOUNT_THRESHOLD * len(members):
             risk_score += 0.2
         elif total_amount > self.HIGH_AMOUNT_THRESHOLD:
             risk_score += 0.1
 
-        # Factor 4: Circle size (larger circles are more suspicious)
         if len(members) >= 5:
             risk_score += 0.2
         elif len(members) >= 3:
             risk_score += 0.1
 
-        # Factor 5: Shared attributes (IPs, devices)
-        shared_ips = set()
-        shared_devices = set()
-        for member in members:
-            stats = self.account_stats.get(member)
-            if stats:
-                shared_ips.update(stats.get("ips", set()) if isinstance(stats, dict) else set())
-                shared_devices.update(
-                    stats.get("devices", set()) if isinstance(stats, dict) else set()
-                )
-
-        # Check IP overlap between members
-        ip_sets = []
-        for member in members:
-            stats = self.account_stats.get(member)
-            if stats and stats.get("ips"):
-                ip_sets.append(stats["ips"])
-        if len(ip_sets) >= 2:
-            common_ips = ip_sets[0]
-            for ip_set in ip_sets[1:]:
-                common_ips = common_ips & ip_set
-            if common_ips:
-                risk_score += 0.2  # Shared IPs across circle members
+        # An IP address used by every member suggests a single operator.
+        ip_sets = [self.account_stats[m]["ips"] for m in members
+                   if m in self.account_stats and self.account_stats[m]["ips"]]
+        if len(ip_sets) >= 2 and set.intersection(*ip_sets):
+            risk_score += 0.2
 
         circle_id = hashlib.md5(
             f"{detection_method}_{'_'.join(sorted(members))}".encode()
         ).hexdigest()[:12]
-
         return {
             "circle_id": f"{detection_method[:3].upper()}_{circle_id}",
             "members": sorted(members),
             "circle_size": len(members),
             "total_amount": round(total_amount, 2),
-            "transaction_count": tx_count,
+            "transaction_count": len(amounts),
             "risk_score": round(min(risk_score, 1.0), 4),
             "detection_method": detection_method,
         }
 
+    # ---------------------------------------------------------------- queries
+
+    def _circles_above_threshold(self, keys) -> List[dict]:
+        circles = [self._candidates[k] for k in keys if self._candidates.get(k)]
+        return [c for c in circles if c["risk_score"] > self.circle_risk_threshold]
+
+    def get_fraud_circles_for_account(self, account_id: str) -> List[dict]:
+        """Fraud circles that include ``account_id``, highest risk first."""
+        if account_id not in self._account_cache:
+            circles = self._circles_above_threshold(self._candidates_by_account.get(account_id, ()))
+            self._account_cache[account_id] = self._deduplicate_circles(circles)
+        return self._account_cache[account_id]
+
+    def is_circle_member(self, account_id: str) -> bool:
+        return bool(self.get_fraud_circles_for_account(account_id))
+
+    @property
+    def fraud_circles(self) -> List[dict]:
+        """All current fraud circles, deduplicated, highest risk first."""
+        return self._deduplicate_circles(self._circles_above_threshold(self._candidates))
+
+    @property
+    def circle_members(self) -> Set[str]:
+        members: Set[str] = set()
+        for circle in self.fraud_circles:
+            members.update(circle["members"])
+        return members
+
+    def detect_fraud_circles(self) -> List[dict]:
+        """Re-score every candidate and return the current fraud circles.
+
+        Detection already runs on every transaction; this is a manual refresh.
+        """
+        self._account_cache.clear()
+        for key in list(self._candidates):
+            self._candidates[key] = self._analyze_candidate(key)
+        circles = self.fraud_circles
+        logger.info("Detected %d fraud circles", len(circles))
+        return circles
+
     def _deduplicate_circles(self, circles: List[dict]) -> List[dict]:
-        """Remove duplicate/subset circles, keeping the highest-scoring ones."""
-        if not circles:
-            return []
-
-        # Sort by risk score descending
-        circles.sort(key=lambda c: c["risk_score"], reverse=True)
-
-        unique_circles = []
-        seen_member_sets = []
-
-        for circle in circles:
-            member_set = frozenset(circle["members"])
-            is_duplicate = False
-
-            for seen_set in seen_member_sets:
-                # Check if this circle is a subset of an existing one
-                if member_set <= seen_set or seen_set <= member_set:
-                    is_duplicate = True
-                    break
-                # Check high overlap (Jaccard similarity > 0.8)
-                intersection = len(member_set & seen_set)
-                union = len(member_set | seen_set)
-                if union > 0 and intersection / union > 0.8:
-                    is_duplicate = True
-                    break
-
-            if not is_duplicate:
-                unique_circles.append(circle)
-                seen_member_sets.append(member_set)
-
-        return unique_circles
+        """Drop circles that are subsets of, or >80% overlap with, a riskier one."""
+        # Ties are broken by members so the order is always the same.
+        ordered = sorted(circles, key=lambda c: (-c["risk_score"], c["members"],
+                                                 c["detection_method"]))
+        unique, seen = [], []
+        for circle in ordered:
+            members = frozenset(circle["members"])
+            duplicate = any(
+                members <= s or s <= members or len(members & s) / len(members | s) > 0.8
+                for s in seen
+            )
+            if not duplicate:
+                unique.append(circle)
+                seen.append(members)
+        return unique
 
     def get_account_risk_score(self, account_id: str) -> float:
-        """Calculate risk score for an individual account."""
+        """Risk score for one account, from 0.0 to 1.0."""
         if account_id not in self.account_stats:
             return 0.0
-
         stats = self.account_stats[account_id]
         risk_score = 0.0
 
-        # Factor 1: Part of a fraud circle
-        if account_id in self.circle_members:
-            # Get max circle risk score for this account
-            max_circle_score = max(
-                (c["risk_score"] for c in self.fraud_circles
-                 if account_id in c["members"]),
-                default=0.0
-            )
-            risk_score += max_circle_score * 0.4
+        # Being in a fraud circle.
+        circles = self.get_fraud_circles_for_account(account_id)
+        if circles:
+            risk_score += circles[0]["risk_score"] * 0.4
 
-        # Factor 2: Transaction velocity
-        timestamps = stats.get("timestamps", [])
-        if len(timestamps) >= self.RAPID_TRANSACTION_THRESHOLD:
-            sorted_ts = sorted(timestamps)
-            for i in range(len(sorted_ts) - self.RAPID_TRANSACTION_THRESHOLD + 1):
-                window = sorted_ts[i + self.RAPID_TRANSACTION_THRESHOLD - 1] - sorted_ts[i]
-                if isinstance(window, timedelta) and window < self.RAPID_TRANSACTION_WINDOW:
-                    risk_score += 0.2
-                    break
+        # A burst of RAPID_TRANSACTION_THRESHOLD transactions inside the window.
+        n = self.RAPID_TRANSACTION_THRESHOLD
+        timestamps = sorted(stats["timestamps"])
+        for i in range(len(timestamps) - n + 1):
+            if timestamps[i + n - 1] - timestamps[i] < self.RAPID_TRANSACTION_WINDOW:
+                risk_score += 0.2
+                break
 
-        # Factor 3: High degree (many counterparties)
-        counterparties = stats.get("unique_counterparties", set())
-        if len(counterparties) > 20:
+        counterparties = len(stats["unique_counterparties"])
+        if counterparties > 20:
             risk_score += 0.15
-        elif len(counterparties) > 10:
+        elif counterparties > 10:
             risk_score += 0.08
 
-        # Factor 4: Multiple IPs/devices
-        ips = stats.get("ips", set())
-        devices = stats.get("devices", set())
-        if len(ips) > 5:
+        if len(stats["ips"]) > 5:
             risk_score += 0.1
-        if len(devices) > 3:
+        if len(stats["devices"]) > 3:
             risk_score += 0.1
 
-        # Factor 5: Amount patterns
-        amounts = stats.get("amounts", [])
+        amounts = stats["amounts"]
         if amounts:
-            # Check for structuring (amounts just below reporting thresholds)
-            structuring_count = sum(1 for a in amounts if 9000 <= a <= 9999)
-            if structuring_count >= 3:
+            # Several amounts just under the $10,000 reporting threshold.
+            if sum(1 for a in amounts if 9000 <= a <= 9999) >= 3:
                 risk_score += 0.25
-
-            # Large transaction volume
-            total = stats.get("total_sent", 0) + stats.get("total_received", 0)
-            if total > 100000:
+            if stats["total_sent"] + stats["total_received"] > 100000:
                 risk_score += 0.1
 
-        # Factor 6: Send/receive imbalance
-        total_sent = stats.get("total_sent", 0)
-        total_received = stats.get("total_received", 0)
-        if total_sent + total_received > 0:
-            imbalance = abs(total_sent - total_received) / (total_sent + total_received)
-            if imbalance > 0.9:  # Almost all one direction
-                risk_score += 0.1
+        # Money almost only flows one way.
+        total = stats["total_sent"] + stats["total_received"]
+        if total > 0 and abs(stats["total_sent"] - stats["total_received"]) / total > 0.9:
+            risk_score += 0.1
 
         return round(min(risk_score, 1.0), 4)
 
-    def get_fraud_circles_for_account(self, account_id: str) -> List[dict]:
-        """Get all fraud circles that include a specific account."""
-        return [
-            circle for circle in self.fraud_circles
-            if account_id in circle["members"]
-        ]
-
     def get_graph_stats(self) -> dict:
-        """Get overall graph statistics."""
-        risk_scores = [
-            self.get_account_risk_score(node) for node in self.graph.nodes()
-        ]
-        avg_score = np.mean(risk_scores) if risk_scores else 0.0
-        high_risk_count = sum(1 for s in risk_scores if s > 0.6)
-
+        risk_scores = [self.get_account_risk_score(node) for node in self.graph.nodes()]
+        circles = self.fraud_circles
         return {
             "total_nodes": self.graph.number_of_nodes(),
             "total_edges": self.graph.number_of_edges(),
             "total_transactions": len(self.transactions),
-            "detected_circles": len(self.fraud_circles),
-            "high_risk_accounts": high_risk_count,
-            "avg_fraud_score": round(float(avg_score), 4),
-            "top_fraud_circles": self.fraud_circles[:10],
+            "detected_circles": len(circles),
+            "high_risk_accounts": sum(1 for s in risk_scores if s > 0.6),
+            "avg_fraud_score": round(float(np.mean(risk_scores)), 4) if risk_scores else 0.0,
+            "top_fraud_circles": circles[:10],
         }
