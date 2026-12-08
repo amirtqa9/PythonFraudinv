@@ -1,0 +1,755 @@
+{
+ "setup": {
+  "train_seeds": [
+   1,
+   2,
+   3
+  ],
+  "test_seeds": [
+   101,
+   102,
+   103
+  ],
+  "legit_transactions_per_seed": 2000,
+  "instances_per_pattern": 3,
+  "grid": {
+   "very_high_amount": [
+    10000,
+    25000,
+    50000
+   ],
+   "fan_threshold": [
+    5,
+    10,
+    15,
+    25
+   ],
+   "circle_risk_threshold": [
+    0.3,
+    0.5,
+    0.7
+   ]
+  },
+  "weight_step": 0.05
+ },
+ "baseline_config": {
+  "weights": {
+   "circle_membership": 0.3,
+   "account_risk": 0.25,
+   "transaction_anomaly": 0.25,
+   "velocity": 0.1,
+   "network_structure": 0.1
+  },
+  "very_high_amount": 50000,
+  "high_amount": 10000,
+  "fan_threshold": 15,
+  "circle_risk_threshold": 0.3,
+  "high_threshold": 0.5
+ },
+ "tuned_config": {
+  "weights": {
+   "circle_membership": 0.15,
+   "account_risk": 0.0,
+   "transaction_anomaly": 0.6,
+   "velocity": 0.25,
+   "network_structure": 0.0
+  },
+  "very_high_amount": 10000,
+  "high_amount": 10000,
+  "fan_threshold": 15,
+  "circle_risk_threshold": 0.3,
+  "high_threshold": 0.1462
+ },
+ "test": {
+  "baseline_at_0.5": {
+   "precision": 0.9166666666666666,
+   "recall": 0.02619047619047619,
+   "f1": 0.05092592592592592,
+   "false_positive_rate": 0.0001556420233463035,
+   "tp": 11,
+   "fp": 1,
+   "fn": 409,
+   "tn": 6424,
+   "threshold": 0.5,
+   "roc_auc": 0.5319970353900315,
+   "pr_auc": 0.10908217596958794,
+   "fraud_rate": 0.061358655953250546,
+   "n_transactions": 6845,
+   "fraud_dollars_caught": 0.09811696060844555,
+   "legit_flagged_per_1000": 0.1556420233463035,
+   "f1_by_seed": {
+    "101": 0.05517241379310345,
+    "102": 0.043165467625899276,
+    "103": 0.05405405405405406
+   },
+   "recall_by_pattern": {
+    "circular": 0.0,
+    "layering": 0.0,
+    "structuring": 0.0,
+    "round_trip": 0.3055555555555556,
+    "rapid_fire": 0.0
+   }
+  },
+  "baseline_threshold_tuned": {
+   "precision": 0.19318181818181818,
+   "recall": 0.1619047619047619,
+   "f1": 0.17616580310880828,
+   "false_positive_rate": 0.04420233463035019,
+   "tp": 68,
+   "fp": 284,
+   "fn": 352,
+   "tn": 6141,
+   "threshold": 0.36,
+   "roc_auc": 0.5319970353900315,
+   "pr_auc": 0.10908217596958794,
+   "fraud_rate": 0.061358655953250546,
+   "n_transactions": 6845,
+   "fraud_dollars_caught": 0.17978102657792924,
+   "legit_flagged_per_1000": 44.202334630350194,
+   "f1_by_seed": {
+    "101": 0.1754385964912281,
+    "102": 0.1596958174904943,
+    "103": 0.19642857142857142
+   },
+   "recall_by_pattern": {
+    "circular": 0.6,
+    "layering": 0.0,
+    "structuring": 0.0,
+    "round_trip": 0.3055555555555556,
+    "rapid_fire": 0.0297029702970297
+   }
+  },
+  "tuned": {
+   "precision": 0.7160493827160493,
+   "recall": 0.6904761904761905,
+   "f1": 0.703030303030303,
+   "false_positive_rate": 0.0178988326848249,
+   "tp": 290,
+   "fp": 115,
+   "fn": 130,
+   "tn": 6310,
+   "threshold": 0.1462,
+   "roc_auc": 0.7924120807856216,
+   "pr_auc": 0.4853306672885345,
+   "fraud_rate": 0.061358655953250546,
+   "n_transactions": 6845,
+   "fraud_dollars_caught": 0.8217904021020024,
+   "legit_flagged_per_1000": 17.898832684824903,
+   "f1_by_seed": {
+    "101": 0.7508532423208192,
+    "102": 0.6434108527131784,
+    "103": 0.7080291970802919
+   },
+   "recall_by_pattern": {
+    "circular": 0.6333333333333333,
+    "layering": 0.43333333333333335,
+    "structuring": 1.0,
+    "round_trip": 1.0,
+    "rapid_fire": 0.5445544554455446
+   }
+  },
+  "logistic_regression": {
+   "precision": 0.6457142857142857,
+   "recall": 0.5380952380952381,
+   "f1": 0.5870129870129869,
+   "false_positive_rate": 0.019299610894941633,
+   "tp": 226,
+   "fp": 124,
+   "fn": 194,
+   "tn": 6301,
+   "threshold": 0.2728,
+   "roc_auc": 0.8972475449323698,
+   "pr_auc": 0.5777372425874284,
+   "fraud_rate": 0.061358655953250546,
+   "n_transactions": 6845,
+   "fraud_dollars_caught": 0.5691899522572792,
+   "legit_flagged_per_1000": 19.299610894941633,
+   "f1_by_seed": {
+    "101": 0.6343283582089552,
+    "102": 0.5245901639344263,
+    "103": 0.5968992248062015
+   },
+   "recall_by_pattern": {
+    "circular": 0.03333333333333333,
+    "layering": 0.43333333333333335,
+    "structuring": 1.0,
+    "round_trip": 0.4444444444444444,
+    "rapid_fire": 0.6435643564356436
+   }
+  }
+ },
+ "train": {
+  "baseline_at_0.5": {
+   "precision": 0.8666666666666667,
+   "recall": 0.030805687203791468,
+   "f1": 0.05949656750572082,
+   "false_positive_rate": 0.00031055900621118014,
+   "tp": 13,
+   "fp": 2,
+   "fn": 409,
+   "tn": 6438,
+   "threshold": 0.5,
+   "roc_auc": 0.5061401636690118,
+   "pr_auc": 0.10353806906484675,
+   "fraud_rate": 0.06149810550859808,
+   "n_transactions": 6862,
+   "fraud_dollars_caught": 0.11536335873344586,
+   "legit_flagged_per_1000": 0.31055900621118016,
+   "f1_by_seed": {
+    "1": 0.08333333333333334,
+    "2": 0.0410958904109589,
+    "3": 0.054421768707483
+   },
+   "recall_by_pattern": {
+    "circular": 0.0,
+    "layering": 0.0,
+    "structuring": 0.0,
+    "round_trip": 0.3611111111111111,
+    "rapid_fire": 0.0
+   }
+  },
+  "tuned": {
+   "precision": 0.6719457013574661,
+   "recall": 0.7037914691943128,
+   "f1": 0.6875,
+   "false_positive_rate": 0.02251552795031056,
+   "tp": 297,
+   "fp": 145,
+   "fn": 125,
+   "tn": 6295,
+   "threshold": 0.1462,
+   "roc_auc": 0.8008277280621707,
+   "pr_auc": 0.469414466563552,
+   "fraud_rate": 0.06149810550859808,
+   "n_transactions": 6862,
+   "fraud_dollars_caught": 0.8674892313503004,
+   "legit_flagged_per_1000": 22.51552795031056,
+   "f1_by_seed": {
+    "1": 0.6619217081850534,
+    "2": 0.7428571428571428,
+    "3": 0.6600660066006601
+   },
+   "recall_by_pattern": {
+    "circular": 0.6111111111111112,
+    "layering": 0.6,
+    "structuring": 1.0,
+    "round_trip": 1.0,
+    "rapid_fire": 0.46534653465346537
+   }
+  }
+ },
+ "logistic_regression_coefficients": {
+  "intercept": -3.5412785351938334,
+  "circle_membership": 0.2400983973880067,
+  "account_risk": 2.53968528561228,
+  "transaction_anomaly": 11.411378787627665,
+  "velocity": 5.132167025114682,
+  "network_structure": -6.377179571013751
+ },
+ "grid_results": [
+  {
+   "very_high_amount": 10000,
+   "fan_threshold": 5,
+   "circle_risk_threshold": 0.3,
+   "f1": 0.6875,
+   "threshold": 0.14625,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.6,
+    "velocity": 0.25,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 10000,
+   "fan_threshold": 5,
+   "circle_risk_threshold": 0.5,
+   "f1": 0.6707768187422934,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 10000,
+   "fan_threshold": 5,
+   "circle_risk_threshold": 0.7,
+   "f1": 0.6504481434058899,
+   "threshold": 0.19,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.15,
+    "transaction_anomaly": 0.5,
+    "velocity": 0.2,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 10000,
+   "fan_threshold": 10,
+   "circle_risk_threshold": 0.3,
+   "f1": 0.6875,
+   "threshold": 0.14625,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.6,
+    "velocity": 0.25,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 10000,
+   "fan_threshold": 10,
+   "circle_risk_threshold": 0.5,
+   "f1": 0.6707768187422934,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 10000,
+   "fan_threshold": 10,
+   "circle_risk_threshold": 0.7,
+   "f1": 0.6504481434058899,
+   "threshold": 0.19,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.15,
+    "transaction_anomaly": 0.5,
+    "velocity": 0.2,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 10000,
+   "fan_threshold": 15,
+   "circle_risk_threshold": 0.3,
+   "f1": 0.6875,
+   "threshold": 0.14625,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.6,
+    "velocity": 0.25,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 10000,
+   "fan_threshold": 15,
+   "circle_risk_threshold": 0.5,
+   "f1": 0.6707768187422934,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 10000,
+   "fan_threshold": 15,
+   "circle_risk_threshold": 0.7,
+   "f1": 0.6504481434058899,
+   "threshold": 0.19,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.15,
+    "transaction_anomaly": 0.5,
+    "velocity": 0.2,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 10000,
+   "fan_threshold": 25,
+   "circle_risk_threshold": 0.3,
+   "f1": 0.6875,
+   "threshold": 0.14625,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.6,
+    "velocity": 0.25,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 10000,
+   "fan_threshold": 25,
+   "circle_risk_threshold": 0.5,
+   "f1": 0.6707768187422934,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 10000,
+   "fan_threshold": 25,
+   "circle_risk_threshold": 0.7,
+   "f1": 0.6504481434058899,
+   "threshold": 0.19,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.15,
+    "transaction_anomaly": 0.5,
+    "velocity": 0.2,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 25000,
+   "fan_threshold": 5,
+   "circle_risk_threshold": 0.3,
+   "f1": 0.6867052023121387,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 25000,
+   "fan_threshold": 5,
+   "circle_risk_threshold": 0.5,
+   "f1": 0.6707768187422934,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 25000,
+   "fan_threshold": 5,
+   "circle_risk_threshold": 0.7,
+   "f1": 0.6454891994917408,
+   "threshold": 0.05,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 25000,
+   "fan_threshold": 10,
+   "circle_risk_threshold": 0.3,
+   "f1": 0.6867052023121387,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 25000,
+   "fan_threshold": 10,
+   "circle_risk_threshold": 0.5,
+   "f1": 0.6707768187422934,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 25000,
+   "fan_threshold": 10,
+   "circle_risk_threshold": 0.7,
+   "f1": 0.6463104325699746,
+   "threshold": 0.125,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.05,
+    "transaction_anomaly": 0.6,
+    "velocity": 0.15,
+    "network_structure": 0.05
+   }
+  },
+  {
+   "very_high_amount": 25000,
+   "fan_threshold": 15,
+   "circle_risk_threshold": 0.3,
+   "f1": 0.6867052023121387,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 25000,
+   "fan_threshold": 15,
+   "circle_risk_threshold": 0.5,
+   "f1": 0.6707768187422934,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 25000,
+   "fan_threshold": 15,
+   "circle_risk_threshold": 0.7,
+   "f1": 0.6463104325699746,
+   "threshold": 0.125,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.05,
+    "transaction_anomaly": 0.6,
+    "velocity": 0.15,
+    "network_structure": 0.05
+   }
+  },
+  {
+   "very_high_amount": 25000,
+   "fan_threshold": 25,
+   "circle_risk_threshold": 0.3,
+   "f1": 0.6867052023121387,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 25000,
+   "fan_threshold": 25,
+   "circle_risk_threshold": 0.5,
+   "f1": 0.6707768187422934,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 25000,
+   "fan_threshold": 25,
+   "circle_risk_threshold": 0.7,
+   "f1": 0.6463104325699746,
+   "threshold": 0.125,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.05,
+    "transaction_anomaly": 0.6,
+    "velocity": 0.15,
+    "network_structure": 0.05
+   }
+  },
+  {
+   "very_high_amount": 50000,
+   "fan_threshold": 5,
+   "circle_risk_threshold": 0.3,
+   "f1": 0.6867052023121387,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 50000,
+   "fan_threshold": 5,
+   "circle_risk_threshold": 0.5,
+   "f1": 0.6707768187422934,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 50000,
+   "fan_threshold": 5,
+   "circle_risk_threshold": 0.7,
+   "f1": 0.6463104325699746,
+   "threshold": 0.125,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.05,
+    "transaction_anomaly": 0.6,
+    "velocity": 0.15,
+    "network_structure": 0.05
+   }
+  },
+  {
+   "very_high_amount": 50000,
+   "fan_threshold": 10,
+   "circle_risk_threshold": 0.3,
+   "f1": 0.6867052023121387,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 50000,
+   "fan_threshold": 10,
+   "circle_risk_threshold": 0.5,
+   "f1": 0.6707768187422934,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 50000,
+   "fan_threshold": 10,
+   "circle_risk_threshold": 0.7,
+   "f1": 0.6479591836734694,
+   "threshold": 0.125,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.05,
+    "transaction_anomaly": 0.6,
+    "velocity": 0.15,
+    "network_structure": 0.05
+   }
+  },
+  {
+   "very_high_amount": 50000,
+   "fan_threshold": 15,
+   "circle_risk_threshold": 0.3,
+   "f1": 0.6867052023121387,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 50000,
+   "fan_threshold": 15,
+   "circle_risk_threshold": 0.5,
+   "f1": 0.6707768187422934,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 50000,
+   "fan_threshold": 15,
+   "circle_risk_threshold": 0.7,
+   "f1": 0.648786717752235,
+   "threshold": 0.125,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.05,
+    "transaction_anomaly": 0.6,
+    "velocity": 0.15,
+    "network_structure": 0.05
+   }
+  },
+  {
+   "very_high_amount": 50000,
+   "fan_threshold": 25,
+   "circle_risk_threshold": 0.3,
+   "f1": 0.6867052023121387,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 50000,
+   "fan_threshold": 25,
+   "circle_risk_threshold": 0.5,
+   "f1": 0.6707768187422934,
+   "threshold": 0.04875,
+   "weights": {
+    "circle_membership": 0.05,
+    "account_risk": 0.0,
+    "transaction_anomaly": 0.85,
+    "velocity": 0.1,
+    "network_structure": 0.0
+   }
+  },
+  {
+   "very_high_amount": 50000,
+   "fan_threshold": 25,
+   "circle_risk_threshold": 0.7,
+   "f1": 0.648786717752235,
+   "threshold": 0.125,
+   "weights": {
+    "circle_membership": 0.15,
+    "account_risk": 0.05,
+    "transaction_anomaly": 0.6,
+    "velocity": 0.15,
+    "network_structure": 0.05
+   }
+  }
+ ]
+}

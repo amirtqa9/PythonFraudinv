@@ -40,8 +40,21 @@ class ScoringConfig:
     high_threshold: float = 0.50
 
 
-# Replaced by the values evaluation/evaluate.py picks.
-TUNED_CONFIG = ScoringConfig()
+# Picked by `python -m evaluation.evaluate` on the training seeds (synthetic
+# data); test-seed results are in evaluation/RESULTS.md. The API uses this.
+TUNED_CONFIG = ScoringConfig(
+    weights={
+        "circle_membership": 0.15,
+        "account_risk": 0.00,
+        "transaction_anomaly": 0.60,
+        "velocity": 0.25,
+        "network_structure": 0.00,
+    },
+    very_high_amount=10000,
+    fan_threshold=15,
+    circle_risk_threshold=0.3,
+    high_threshold=0.1462,
+)
 
 
 class FraudScorer:
